@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="주차위치">
+<meta name="theme-color" content="#0d0d0d">
+<title>주차위치 공유</title>
+
+<!-- Firebase SDK -->
+<script type="module">
+  import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+  import { getDatabase, ref, set, onValue, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
+
+  // ★★★ 아래 Firebase 설정을 본인 프로젝트 설정으로 교체하세요 ★★★
+  const firebaseConfig = {
+    apiKey: "AIzaSyCG3QId1c1AokDggjptyGn6G_DDpaQFP8g",
+    authDomain: "parkingspotsharing.firebaseapp.com",
+    databaseURL: "https://parkingspotsharing-default-rtdb.firebaseio.com",
+    projectId: "parkingspotsharing",
+    storageBucket: "parkingspotsharing.firebasestorage.app",
+    messagingSenderId: "745896610160",
+    appId: "1:745896610160:web:abda0c27e26bded0e967b5"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+
+  const VEHICLES = {
+    granjer: { id: 'granjer', name: '그랜저', plate: '106오6260', color: '#FFD600' },
+    i40:     { id: 'i40',     name: 'i40',    plate: '23누1595',  color: '#4FC3F7' }
+  };
+
+  const FLOORS = {
+    b1: {
+      label: 'B1 지하 1층',
+      zones: [
+        { id: 'entrance', label: '입구', sub: '경비실 쪽' },
+        { id: 'middle',   label: '중간', sub: '사이 구역' },
+        { id: 'center',   label: '중앙', sub: '헬스장 쪽' }
+      ]
+    },
+    b2: {
+      label: 'B2 지하 2층',
+      zones: [
+        { id: 'exit_rr', label: '나가서 우우', sub: '출구 → 우회전 → 우회전' },
+        { id: 'exit_rl', label: '나가서 우좌', sub: '출구 → 우회전 → 좌회전' },
+        { id: 'exit_l',  label: '나가서 좌',  sub: '출구 → 좌회전' }
+      ]
+    }
+  };
+
+  // 전역 상태
+  window._parkingState = {};
+  window._db = db;
+  window._ref = ref;
+  window._set = set;
+  window._serverTimestamp = serverTimestamp;
+  window._VEHICLES = VEHICLES;
+  window._FLOORS = FLOORS;
+
+  // Firebase 실시간 리스너
+  onValue(ref(db, 'parking'), (snapshot) => {
+    const data = snapshot.val() || {};
+    window._parkingState = data;
+    renderStatus();
+  });
+
+  window._saveParking = async (vehicleId, floor, zone) => {
+    const now = new Date();
+    await set(ref(db, `parking/${vehicleId}`), {
+      status: 'parked',
+      floor,
+      zone,
+      updatedAt: now.toISOString(),
+      updatedAtMs: now.getTime()
+    });
+  };
+
+  window._setDeparting = async (vehicleId) => {
+    const now = new Date();
+    await set(ref(db, `parking/${vehicleId}`), {
+      status: 'departing',
+      floor: null,
+      zone: null,
+      updatedAt: now.toISOString(),
+      updatedAtMs: now.getTime()
+    });
+  };
+
+  window._clearParking = async (vehicleId) => {
+    await set(ref(db, `parking/${vehicleId}`), {
+      status: 'out',
+      floor: null,
+      zone: null,
+      updatedAt: new Date().toISOString(),
+      updatedAtMs: new Date().getTime()
+    });
+  };
+</script>
+
+<style>
+  /* ── 토큰 ── */
+  :root {
+    --bg:        #0d0d0d;
+    --surface:   #1a1a1a;
+    --surface2:  #242424;
+    --border:    #2e2e2e;
+    --text:      #f0f0f0;
+    --muted:     #666;
+    --granjer:   #FFD600;
+    --i40:       #4FC3F7;
+    --danger:    #FF5252;
+    --departing: #FF9800;
+    --out:       #444;
+    --radius:    14px;
+    --font-num:  'Barlow Condensed', 'Noto Sans KR', sans-serif;
+    --font-body: 'Noto Sans KR', sans-serif;
+  }
+
+  @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Noto+Sans+KR:wght@400;500;700&display=swap');
+
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    min-height: 100dvh;
+    overscroll-behavior: none;
+  }
+
+  /* ── 헤더 ── */
+  .header {
+    padding: 20px 20px 12px;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .header-title {
+    font-family: var(--font-num);
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--text);
+  }
+  .header-sub {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  /* ── 상태 카드 ── */
+  .status-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    padding: 16px;
+  }
+
+  .status-card {
+    background: var(--surface);
+    border-radius: var(--radius);
+    padding: 14px;
+    border: 1.5px solid var(--border);
+    position: relative;
+    overflow: hidden;
+    transition: border-color 0.2s;
+  }
+  .status-card.parked   { border-color: currentColor; }
+  .status-card.departing{ border-color: var(--departing); }
+
+  .card-accent {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+    border-radius: var(--radius) var(--radius) 0 0;
+  }
+
+  .card-plate {
+    font-family: var(--font-num);
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    margin-top: 4px;
+  }
+  .card-name {
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+
+  .card-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 20px;
+    margin-bottom: 8px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .badge-parked    { background: rgba(255,214,0,0.12); color: var(--granjer); }
+  .badge-departing { background: rgba(255,152,0,0.15); color: var(--departing); }
+  .badge-out       { background: rgba(100,100,100,0.15); color: var(--muted); }
+  .badge-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    animation: pulse 1.8s infinite;
+  }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+  .card-location {
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.3;
+    margin-bottom: 2px;
+  }
+  .card-zone-sub {
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+
+  .card-time {
+    font-size: 10px;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+
+  .card-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .btn-sm {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+    transition: opacity 0.15s, transform 0.1s;
+    font-family: var(--font-body);
+  }
+  .btn-sm:active { transform: scale(0.96); opacity: 0.8; }
+
+  .btn-input   { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
+  .btn-depart  { background: rgba(255,152,0,0.15); color: var(--departing); border: 1px solid rgba(255,152,0,0.3); }
+  .btn-clear   { background: rgba(255,82,82,0.1); color: var(--danger); border: 1px solid rgba(255,82,82,0.25); }
+
+  /* ── 입력 모달 ── */
+  .modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.75);
+    z-index: 100;
+    align-items: flex-end;
+    backdrop-filter: blur(4px);
+  }
+  .modal-overlay.open { display: flex; }
+
+  .modal-sheet {
+    background: var(--surface);
+    width: 100%;
+    border-radius: 20px 20px 0 0;
+    padding: 0 0 env(safe-area-inset-bottom, 16px);
+    animation: slideUp 0.25s cubic-bezier(0.32,0.72,0,1);
+    max-height: 88dvh;
+    overflow-y: auto;
+  }
+  @keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+
+  .modal-handle {
+    width: 36px; height: 4px;
+    background: var(--border);
+    border-radius: 2px;
+    margin: 12px auto 0;
+  }
+
+  .modal-header {
+    padding: 16px 20px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+  }
+  .modal-title {
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .modal-vehicle-tag {
+    font-family: var(--font-num);
+    font-size: 14px;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 20px;
+    letter-spacing: 0.05em;
+  }
+
+  .modal-section {
+    padding: 16px 20px 0;
+  }
+  .modal-section-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 10px;
+  }
+
+  .floor-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 0;
+  }
+
+  .floor-tab {
+    background: var(--surface2);
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 10px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.15s;
+    font-family: var(--font-body);
+  }
+  .floor-tab:active { transform: scale(0.97); }
+  .floor-tab.selected { border-color: currentColor; }
+  .floor-tab-floor {
+    font-family: var(--font-num);
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1;
+    margin-bottom: 3px;
+  }
+  .floor-tab-label {
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .zone-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 16px;
+  }
+
+  .zone-btn {
+    background: var(--surface2);
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.15s;
+    font-family: var(--font-body);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .zone-btn:active { transform: scale(0.98); }
+  .zone-btn.selected { border-color: currentColor; }
+  .zone-btn-label {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .zone-btn-sub {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .zone-check {
+    width: 22px; height: 22px;
+    border-radius: 50%;
+    border: 2px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    flex-shrink: 0;
+    transition: all 0.15s;
+  }
+  .zone-btn.selected .zone-check {
+    background: currentColor;
+    border-color: currentColor;
+    color: #000;
+  }
+
+  .modal-confirm {
+    padding: 12px 20px 16px;
+    border-top: 1px solid var(--border);
+  }
+  .btn-confirm {
+    width: 100%;
+    padding: 16px;
+    border: none;
+    border-radius: 14px;
+    font-size: 16px;
+    font-weight: 700;
+    font-family: var(--font-body);
+    cursor: pointer;
+    transition: opacity 0.15s, transform 0.1s;
+    color: #000;
+  }
+  .btn-confirm:active { transform: scale(0.98); opacity: 0.85; }
+  .btn-confirm:disabled { opacity: 0.3; cursor: not-allowed; }
+
+  /* ── 토스트 ── */
+  .toast {
+    position: fixed;
+    bottom: calc(env(safe-area-inset-bottom, 16px) + 16px);
+    left: 50%;
+    transform: translateX(-50%) translateY(80px);
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 10px 18px;
+    border-radius: 30px;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    z-index: 200;
+    transition: transform 0.3s cubic-bezier(0.32,0.72,0,1), opacity 0.3s;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+
+  /* ── 연결 상태 ── */
+  .conn-bar {
+    text-align: center;
+    padding: 6px;
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .empty-state {
+    color: var(--muted);
+    font-size: 13px;
+    padding: 4px 0 8px;
+  }
+
+  .divider {
+    height: 1px;
+    background: var(--border);
+    margin: 0 20px;
+  }
+</style>
+</head>
+<body>
+
+<div class="conn-bar" id="connBar">● Firebase 연결 중...</div>
+
+<div class="header">
+  <span class="header-title">🅿 주차위치</span>
+  <span class="header-sub">실시간 공유</span>
+</div>
+
+<div class="status-grid" id="statusGrid">
+  <!-- JS로 렌더링 -->
+</div>
+
+<!-- 입력 모달 -->
+<div class="modal-overlay" id="modalOverlay" onclick="handleOverlayClick(event)">
+  <div class="modal-sheet" id="modalSheet">
+    <div class="modal-handle"></div>
+    <div class="modal-header">
+      <span class="modal-title">주차 위치 입력</span>
+      <span class="modal-vehicle-tag" id="modalVehicleTag"></span>
+    </div>
+
+    <div class="modal-section">
+      <div class="modal-section-label">층 선택</div>
+      <div class="floor-tabs">
+        <div class="floor-tab" id="tabB1" onclick="selectFloor('b1')">
+          <div class="floor-tab-floor">B1</div>
+          <div class="floor-tab-label">지하 1층</div>
+        </div>
+        <div class="floor-tab" id="tabB2" onclick="selectFloor('b2')">
+          <div class="floor-tab-floor">B2</div>
+          <div class="floor-tab-label">지하 2층</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-section" id="zoneSection" style="display:none; margin-top:16px;">
+      <div class="modal-section-label">구역 선택</div>
+      <div class="zone-grid" id="zoneGrid"></div>
+    </div>
+
+    <div class="divider"></div>
+    <div class="modal-confirm">
+      <button class="btn-confirm" id="btnConfirm" disabled onclick="confirmParking()">입차 저장</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ── 상태 ──
+let _modalVehicle = null;
+let _selectedFloor = null;
+let _selectedZone  = null;
+
+// ── 유틸 ──
+function formatTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const now = new Date();
+  const diff = Math.floor((now - d) / 60000);
+  if (diff < 1)  return '방금 전';
+  if (diff < 60) return `${diff}분 전`;
+  const h = d.getHours(), m = String(d.getMinutes()).padStart(2,'0');
+  const ampm = h < 12 ? '오전' : '오후';
+  return `${ampm} ${h % 12 || 12}:${m}`;
+}
+
+function getZoneLabel(floor, zoneId) {
+  if (!floor || !zoneId) return null;
+  const zones = window._FLOORS[floor]?.zones || [];
+  return zones.find(z => z.id === zoneId) || null;
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+// ── 렌더링 ──
+function renderStatus() {
+  const grid = document.getElementById('statusGrid');
+  const V = window._VEHICLES;
+  const S = window._parkingState || {};
+
+  grid.innerHTML = Object.values(V).map(v => {
+    const s = S[v.id] || { status: 'out' };
+    const zone = getZoneLabel(s.floor, s.zone);
+    const floorLabel = s.floor ? window._FLOORS[s.floor]?.label : null;
+    const isParked    = s.status === 'parked';
+    const isDeparting = s.status === 'departing';
+    const isOut       = s.status === 'out' || !s.status;
+
+    let badgeHtml = '';
+    if (isParked)    badgeHtml = `<span class="card-status-badge badge-parked"><span class="badge-dot"></span>주차중</span>`;
+    else if (isDeparting) badgeHtml = `<span class="card-status-badge badge-departing"><span class="badge-dot"></span>출차중</span>`;
+    else             badgeHtml = `<span class="card-status-badge badge-out">미주차</span>`;
+
+    let locationHtml = '';
+    if (isParked && zone) {
+      locationHtml = `
+        <div class="card-location" style="color:${v.color}">${floorLabel?.replace('층','') || ''} · ${zone.label}</div>
+        <div class="card-zone-sub">${zone.sub}</div>
+      `;
+    } else if (isDeparting) {
+      locationHtml = `<div class="card-location" style="color:var(--departing)">출차 진행 중</div>`;
+    } else {
+      locationHtml = `<div class="empty-state">위치 정보 없음</div>`;
+    }
+
+    let actionsHtml = '';
+    if (isOut) {
+      actionsHtml = `<button class="btn-sm btn-input" onclick="openModal('${v.id}')">입차 입력</button>`;
+    } else if (isParked) {
+      actionsHtml = `
+        <button class="btn-sm btn-input" onclick="openModal('${v.id}')">위치 변경</button>
+        <button class="btn-sm btn-depart" onclick="setDeparting('${v.id}')">출차중</button>
+      `;
+    } else if (isDeparting) {
+      actionsHtml = `
+        <button class="btn-sm btn-clear" onclick="clearParking('${v.id}')">출차 완료</button>
+        <button class="btn-sm btn-input" onclick="openModal('${v.id}')">재입차</button>
+      `;
+    }
+
+    return `
+      <div class="status-card ${s.status || 'out'}" style="color:${isParked ? v.color : isDeparting ? 'var(--departing)' : 'var(--muted)'}">
+        <div class="card-accent" style="background:${isParked ? v.color : isDeparting ? 'var(--departing)' : 'var(--border)'}"></div>
+        <div class="card-name">${v.name}</div>
+        <div class="card-plate" style="color:${v.color}">${v.plate}</div>
+        ${badgeHtml}
+        ${locationHtml}
+        ${s.updatedAt ? `<div class="card-time">${formatTime(s.updatedAt)}</div>` : ''}
+        <div class="card-actions">${actionsHtml}</div>
+      </div>
+    `;
+  }).join('');
+
+  // 연결 표시
+  document.getElementById('connBar').textContent = '● 실시간 연결됨';
+  document.getElementById('connBar').style.color = '#4CAF50';
+}
+
+// ── 모달 ──
+function openModal(vehicleId) {
+  _modalVehicle = vehicleId;
+  _selectedFloor = null;
+  _selectedZone  = null;
+
+  const v = window._VEHICLES[vehicleId];
+  const tag = document.getElementById('modalVehicleTag');
+  tag.textContent = `${v.name} ${v.plate}`;
+  tag.style.background = v.color + '22';
+  tag.style.color = v.color;
+
+  // 탭 초기화
+  document.getElementById('tabB1').classList.remove('selected');
+  document.getElementById('tabB2').classList.remove('selected');
+  document.getElementById('tabB1').style.color = '';
+  document.getElementById('tabB2').style.color = '';
+  document.getElementById('zoneSection').style.display = 'none';
+  document.getElementById('btnConfirm').disabled = true;
+
+  document.getElementById('modalOverlay').classList.add('open');
+}
+
+function handleOverlayClick(e) {
+  if (e.target === document.getElementById('modalOverlay')) closeModal();
+}
+
+function closeModal() {
+  document.getElementById('modalOverlay').classList.remove('open');
+}
+
+function selectFloor(floor) {
+  _selectedFloor = floor;
+  _selectedZone  = null;
+
+  const v = window._VEHICLES[_modalVehicle];
+  ['b1','b2'].forEach(f => {
+    const tab = document.getElementById(`tab${f.toUpperCase()}`);
+    if (f === floor) {
+      tab.classList.add('selected');
+      tab.style.color = v.color;
+      tab.style.borderColor = v.color;
+    } else {
+      tab.classList.remove('selected');
+      tab.style.color = '';
+      tab.style.borderColor = '';
+    }
+  });
+
+  // 구역 렌더
+  const zones = window._FLOORS[floor].zones;
+  const grid = document.getElementById('zoneGrid');
+  grid.innerHTML = zones.map(z => `
+    <div class="zone-btn" id="zone_${z.id}" onclick="selectZone('${z.id}')" style="color:${v.color}">
+      <div>
+        <div class="zone-btn-label">${z.label}</div>
+        <div class="zone-btn-sub">${z.sub}</div>
+      </div>
+      <div class="zone-check" id="check_${z.id}">✓</div>
+    </div>
+  `).join('');
+
+  document.getElementById('zoneSection').style.display = 'block';
+  document.getElementById('btnConfirm').disabled = true;
+}
+
+function selectZone(zoneId) {
+  _selectedZone = zoneId;
+  const v = window._VEHICLES[_modalVehicle];
+  const zones = window._FLOORS[_selectedFloor].zones;
+
+  zones.forEach(z => {
+    const btn = document.getElementById(`zone_${z.id}`);
+    const chk = document.getElementById(`check_${z.id}`);
+    if (z.id === zoneId) {
+      btn.classList.add('selected');
+      btn.style.borderColor = v.color;
+      chk.style.background = v.color;
+      chk.style.borderColor = v.color;
+      chk.style.color = '#000';
+    } else {
+      btn.classList.remove('selected');
+      btn.style.borderColor = '';
+      chk.style.background = '';
+      chk.style.borderColor = '';
+      chk.style.color = '';
+    }
+  });
+
+  const btn = document.getElementById('btnConfirm');
+  btn.disabled = false;
+  btn.style.background = v.color;
+}
+
+async function confirmParking() {
+  if (!_modalVehicle || !_selectedFloor || !_selectedZone) return;
+  const btn = document.getElementById('btnConfirm');
+  btn.textContent = '저장 중...';
+  btn.disabled = true;
+
+  try {
+    await window._saveParking(_modalVehicle, _selectedFloor, _selectedZone);
+    closeModal();
+    const v = window._VEHICLES[_modalVehicle];
+    const zone = getZoneLabel(_selectedFloor, _selectedZone);
+    showToast(`${v.name} · ${zone?.label} 저장됨`);
+  } catch(e) {
+    btn.textContent = '저장 실패 — 다시 시도';
+    btn.disabled = false;
+    console.error(e);
+  }
+}
+
+async function setDeparting(vehicleId) {
+  await window._setDeparting(vehicleId);
+  const v = window._VEHICLES[vehicleId];
+  showToast(`${v.name} 출차 중으로 변경됨`);
+}
+
+async function clearParking(vehicleId) {
+  await window._clearParking(vehicleId);
+  const v = window._VEHICLES[vehicleId];
+  showToast(`${v.name} 출차 완료`);
+}
+
+// 초기 렌더 (Firebase 로드 전 빈 상태)
+renderStatus();
+</script>
+
+</body>
+</html>
