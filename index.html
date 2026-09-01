@@ -579,12 +579,7 @@ function renderStatus() {
     } else if (isParked) {
       actionsHtml = `
         <button class="btn-sm btn-input" onclick="openModal('${v.id}')">위치 변경</button>
-        <button class="btn-sm btn-depart" onclick="setDeparting('${v.id}')">출차중</button>
-      `;
-    } else if (isDeparting) {
-      actionsHtml = `
-        <button class="btn-sm btn-clear" onclick="clearParking('${v.id}')">출차 완료</button>
-        <button class="btn-sm btn-input" onclick="openModal('${v.id}')">재입차</button>
+        <button class="btn-sm btn-clear" onclick="clearParking('${v.id}')">출차</button>
       `;
     }
 
@@ -717,12 +712,6 @@ async function confirmParking() {
     btn.disabled = false;
     console.error(e);
   }
-}
-
-async function setDeparting(vehicleId) {
-  await window._setDeparting(vehicleId);
-  const v = window._VEHICLES[vehicleId];
-  showToast(`${v.name} 출차 중으로 변경됨`);
 }
 
 async function clearParking(vehicleId) {
